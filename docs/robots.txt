@@ -1,0 +1,7 @@
+# GMM Distributors Private Limited — robots.txt
+# Allow public pages to be crawled by search engines and answer engines.
+
+User-agent: *
+Allow: /
+
+Sitemap: https://gmmdistributors.xyz/sitemap.xml

@@ -123,6 +123,28 @@ background photo downloads, background sending of problem reports (they go on th
 While the app is open it listens for "network is back" to send waiting orders and refresh prices; that listener is
 removed when the app goes to the background.
 
+## Website backup on GitHub Pages (`docs/`)
+
+`docs/` is a full copy of the GMM website (gmmdistributors.xyz): every page, product, blog post, image and the
+Google verification file. GitHub Pages serves it free, so the website stays online if the hosting is down or the
+domain is not renewed. Internal notes live in `design/`, not `docs/`, because everything in `docs/` is public.
+
+One-time: GitHub → this repository → Settings → Pages → *Deploy from a branch* → `main`, folder `/docs` → Save.
+The site appears at `https://<your-user>.github.io/<repo>/` within a few minutes.
+(Pages on a **private** repository needs a paid GitHub plan, and the published site is public either way.)
+
+After every website change, rebuild and commit (pushing `docs/` does not trigger an APK build):
+```bash
+python3 scripts/build_site_backup.py ../gmm-distributors-website docs
+```
+- **Domain alive (default):** the copy still names gmmdistributors.xyz as the main address (canonical tags,
+  sitemap, share buttons), so Google does not treat the backup as a competing duplicate.
+- **Domain gone:** rebuild with the Pages address, so search engines, share buttons and the sitemap point to it:
+  `python3 scripts/build_site_backup.py ../gmm-distributors-website docs --site-url https://<you>.github.io/<repo>/`
+- The script makes home links work under `/<repo>/`, drops the Netlify-only `_redirects`, adds `.nojekyll` and a
+  `404.html`, leaves out unused backup photos and resizes very large photos (6.4 MB → 3.0 MB of images).
+- Want to keep a custom domain but move it to GitHub Pages? Add it under Settings → Pages → Custom domain.
+
 ## Brand, icon and polish
 
 - **App icon**: the GMM badge as an adaptive icon (white background, logo inside the 66dp safe zone so

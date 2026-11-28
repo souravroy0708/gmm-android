@@ -3,6 +3,11 @@ name: Build GMM APK and Play bundle
 on:
   push:
     branches: [main]
+    # Website backup (docs/, GitHub Pages) and design notes do not change the app: no APK build for them.
+    paths-ignore:
+      - 'docs/**'
+      - 'design/**'
+      - '**.md'
   workflow_dispatch:
 
 # Needed to publish GitHub Releases
