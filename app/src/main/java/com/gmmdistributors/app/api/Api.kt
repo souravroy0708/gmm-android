@@ -11,8 +11,20 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 data class ApiReply(val code: Int?, val json: JSONObject?) {
-    val ok: Boolean get() = code != null && code in 200..299
-    val offline: Boolean get() = code == null
+    /** A real GMM answer. A 200 without JSON is a captive portal / proxy page, not GMM. */
+    val ok: Boolean get() = code != null && code in 200..299 && json != null
+
+    /**
+     * "Could not talk to GMM, keep the work on the phone and retry later". True for no network and timeouts,
+     * AND for a backend that is down or overloaded: 5xx, 408, 429, or any reply that is not GMM's JSON
+     * (nginx/Cloudflare error page, hotel Wi-Fi login page). Orders made then wait in the outbox instead of
+     * being shown as failed, and SyncWorker keeps retrying with back-off.
+     */
+    val offline: Boolean get() = code == null || json == null || code == 408 || code == 429 || code >= 500
+
+    /** The phone has internet but the GMM server did not answer properly. */
+    val serverDown: Boolean get() = offline && code != null
+
     val authExpired: Boolean get() = code == 401 && json?.optString("code") == "auth"
     /** Server's own message; or, when the reply is not GMM JSON (old server, proxy page, crash), say so with the HTTP code. */
     val error: String?

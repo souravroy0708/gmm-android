@@ -153,7 +153,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         app = AppController(applicationContext, lifecycleScope)
         Push.ensureChannels(this)
-        StatusWorker.schedule(this)
+        StatusWorker.cancel(this)  // no periodic background job any more (battery)
+        DailyTips.schedule(this)  // 10 AM / 7 PM IST organic tip, armed on the phone (no server)
         Push.refreshToken(this)
         handleIntent(intent)
 
@@ -168,6 +169,7 @@ class MainActivity : ComponentActivity() {
             onSendEnquiryWhatsApp = { customMessage ->
                 openWhatsAppToOwner(app.ownerWhatsapp, customMessage)
             },
+            onSendPendingWhatsApp = { p -> openWhatsAppToOwner(app.ownerWhatsapp, app.buildWhatsAppPendingMessage(p)) },
             onCallSupport = { phone ->
                 callPhone(phone.ifBlank { app.siteConfig.supportPhone.ifBlank { app.prefs.supportPhone } })
             },

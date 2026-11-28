@@ -1,0 +1,21 @@
+{
+ "format": 1,
+ "seq": 1795802818,
+ "generated_at": "2026-11-27T18:06:58Z",
+ "min_app_version": 1,
+ "source": "csv",
+ "files": {
+  "categories.csv": {
+   "sha256": "7cc90af83d8483e13781c8e7102d931ae8c3980e5f57157f81e9256e1d426383",
+   "bytes": 584
+  },
+  "products.csv": {
+   "sha256": "822ba9ced0a190927646eac54a954cf5ea4c6af7c807dc10b3d7194c9585f4a1",
+   "bytes": 68137
+  },
+  "crop_doses.csv": {
+   "sha256": "c89499380a6afe43228c96dd91dc406feb2040eb44104caef1fdd5610c1ac502",
+   "bytes": 9072
+  }
+ }
+}

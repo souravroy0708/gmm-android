@@ -14,6 +14,13 @@ val buildNumber: Int = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 // Live Django server. Override without editing code:  ./gradlew assembleRelease -PGMM_SERVER=https://your.domain
 val liveServer: String = (project.findProperty("GMM_SERVER") as String?) ?: "https://shop.gmmdistributors.xyz"
+// Static catalog feeds (CSV pack: manifest.json + CSVs), tried in order. They let the shop update prices and
+// photos while the Django backend is down. Put an independent host FIRST (GitHub Pages / Cloudflare Pages / R2),
+// the Django media copy (written automatically on every admin save) second. Override without editing code:
+//   ./gradlew bundleRelease -PGMM_CATALOG_FEEDS=https://<you>.github.io/gmm-catalog/,https://shop.gmmdistributors.xyz/media/catalog-pack/
+val catalogFeeds: String = (project.findProperty("GMM_CATALOG_FEEDS") as String?)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("GMM_CATALOG_FEEDS")?.takeIf { it.isNotBlank() }
+    ?: "$liveServer/media/catalog-pack/"
 // Debug builds default to the laptop running `python manage.py runserver 0.0.0.0:8000`
 // (10.0.2.2 = the host machine from the Android emulator). Change in Profile -> Developer: server.
 val debugServer: String = (project.findProperty("GMM_DEBUG_SERVER") as String?) ?: "http://10.0.2.2:8000"
@@ -33,6 +40,7 @@ android {
         buildConfigField("String", "OWNER_WHATSAPP", "\"919083732101\"")
         buildConfigField("String", "SUPPORT_PHONE", "\"9083732101\"")
         buildConfigField("String", "SUPPORT_EMAIL", "\"ray.chikur@gmail.com\"")
+        buildConfigField("String", "CATALOG_FEEDS", "\"$catalogFeeds\"")
     }
 
     signingConfigs {

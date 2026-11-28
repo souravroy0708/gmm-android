@@ -130,7 +130,7 @@ fun HeroCarousel(banners: List<Banner>, lang: String, onTap: (Banner) -> Unit) {
 @Composable
 private fun BannerPhoto(url: String) {
     val dir = LocalContext.current.filesDir
-    val bmp by produceState(initialValue = RemoteImages.cached(url), url) { if (value == null) value = RemoteImages.load(url, dir, 1400) }
+    val bmp by produceState(initialValue = RemoteImages.cached(url), url) { if (value == null) value = RemoteImages.load(url, dir, maxPx = 1400) }
     bmp?.let { Image(bitmap = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
 }
 

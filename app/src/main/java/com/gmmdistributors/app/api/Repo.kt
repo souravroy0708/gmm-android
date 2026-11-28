@@ -27,48 +27,71 @@ class Repo(context: Context) {
 
     val signedIn: Boolean get() = secrets.token.isNotBlank()
 
-    private fun offlineMsg(lang: String) = if (lang == "bn") "ইন্টারনেট সংযোগ নেই। আবার চেষ্টা করুন।"
-        else "No internet connection. Please try again."
+    private fun offlineMsg(lang: String, r: ApiReply) = when {
+        r.serverDown && lang == "bn" -> "GMM সার্ভার এখন সাড়া দিচ্ছে না। একটু পরে আবার চেষ্টা করুন।"
+        r.serverDown -> "The GMM server is not answering right now. Please try again in a little while."
+        lang == "bn" -> "ইন্টারনেট সংযোগ নেই। আবার চেষ্টা করুন।"
+        else -> "No internet connection. Please try again."
+    }
 
     private fun <T> fail(r: ApiReply, lang: String, fallback: String): Res<T> = when {
-        r.offline -> Res.Fail(offlineMsg(lang), offline = true)
+        r.offline -> Res.Fail(offlineMsg(lang, r), offline = true)
         r.authExpired -> Res.Fail(if (lang == "bn") "আবার সাইন ইন করুন।" else "Please sign in again.", authExpired = true)
         else -> Res.Fail(r.error ?: fallback)
     }
 
-    // ---------- catalogue (offline-first) ----------
-    // Order of truth on the phone: SQLite snapshot (last download) -> catalogue bundled in the APK.
-    // Online refresh sends the snapshot's version; an unchanged catalogue costs a ~60-byte reply.
+    // ---------- catalogue (works with the backend down) ----------
+    // Sources, highest catalogue seq wins: Django API -> static CSV feed (CDN) -> SQLite snapshot -> pack in the APK.
+    // See catalog/CatalogStore.kt. The server still has the last word on price at checkout (quote/).
 
-    private fun seedCatalog(): CatalogPayload? = runCatching {
-        ctx.assets.open("catalog_seed.json").bufferedReader(Charsets.UTF_8).use { CatalogPayload.from(JSONObject(it.readText())) }
-    }.getOrNull()
+    private val catalogStore = com.gmmdistributors.app.catalog.CatalogStore(ctx)
 
-    suspend fun cachedCatalog(): CatalogPayload? = withContext(Dispatchers.IO) {
-        db.getCache("catalog")?.let { runCatching { CatalogPayload.from(JSONObject(it)) }.getOrNull() } ?: seedCatalog()
-    }
+    suspend fun cachedCatalog(): CatalogPayload? = catalogStore.current()?.payload
 
-    /** When the prices on this phone were last confirmed by the server (null = only the bundled copy). */
-    suspend fun catalogCheckedAt(): Long? = withContext(Dispatchers.IO) { db.cacheTime("catalog_checked") }
+    /** When the prices on this phone were last confirmed online (server or catalog feed). Null = only the copy in the APK. */
+    suspend fun catalogCheckedAt(): Long? = withContext(Dispatchers.IO) { db.cacheTime(com.gmmdistributors.app.catalog.CatalogStore.KEY_CHECKED) }
 
-    suspend fun loadCatalog(): Loaded<CatalogPayload?> {
-        val current = cachedCatalog()
-        val r = api.post("catalog/", JSONObject().put("version", current?.version ?: ""))
-        if (r.ok && r.json != null) {
-            if (r.json.optBoolean("unchanged") && current != null) {
-                withContext(Dispatchers.IO) { db.putCache("catalog_checked", "1") }
-                return Loaded(current, offline = false)
-            }
-            val parsed = runCatching { CatalogPayload.from(r.json) }.getOrNull()
-            if (parsed != null && parsed.products.isNotEmpty()) {
-                withContext(Dispatchers.IO) {
-                    db.putCache("catalog", r.json.toString())
-                    db.putCache("catalog_checked", "1")
-                }
-                return Loaded(parsed, offline = false)
+    /** Where the products on screen came from: "server", "feed", "bundled" or "seed" (for the developer screen). */
+    suspend fun catalogSource(): String = catalogStore.current()?.meta?.let { "${it.source} · seq ${it.seq}" } ?: "none"
+
+    suspend fun loadCatalog(): Loaded<CatalogPayload?> = run {
+        val cur = catalogStore.current()
+        // Slow rural networks: one small request normally (~60 bytes back when nothing changed, gzip otherwise).
+        // The static feed is asked only when the GMM server did not answer, so a working day costs no extra data.
+        val r = api.post("catalog/", JSONObject().put("version", cur?.meta?.serverVersion.orEmpty()))
+        val feed = if (r.serverDown) catalogStore.fetchFeed(cur?.meta?.seq ?: 0L)
+            else com.gmmdistributors.app.catalog.CatalogStore.FeedResult.NotConfigured
+
+        var best = cur
+        if (r.ok && r.json != null && !r.json.optBoolean("unchanged")) {
+            val fromServer = runCatching { CatalogPayload.from(r.json) }.getOrNull()
+            if (fromServer != null && fromServer.products.isNotEmpty()) {
+                // New servers send seq (last catalogue change). Old servers: the moment we fetched it.
+                val seq = r.json.optLong("seq", 0L).takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
+                val meta = com.gmmdistributors.app.catalog.CatalogStore.Meta(seq, "server", fromServer.version)
+                best = if (cur == null || seq >= cur.meta.seq) com.gmmdistributors.app.catalog.CatalogStore.Snapshot(fromServer, meta)
+                // Phone already has a newer product list (from the feed): keep it, take only the live lane from the server.
+                else cur.copy(
+                    payload = cur.payload.copy(config = fromServer.config, pins = fromServer.pins, banners = fromServer.banners,
+                        tips = fromServer.tips, version = fromServer.version),
+                    meta = cur.meta.copy(serverVersion = fromServer.version),
+                )
             }
         }
-        return Loaded(current, offline = r.offline)
+        if (feed is com.gmmdistributors.app.catalog.CatalogStore.FeedResult.Newer && feed.pack.manifest.seq > (best?.meta?.seq ?: 0L)) {
+            best = com.gmmdistributors.app.catalog.CatalogStore.Snapshot(
+                catalogStore.withLane(best?.payload, feed.pack),
+                com.gmmdistributors.app.catalog.CatalogStore.Meta(feed.pack.manifest.seq, "feed", best?.meta?.serverVersion.orEmpty()),
+            )
+        }
+        if (best != null && (best != cur || cur?.meta?.source == "bundled" || cur?.meta?.source == "seed")) {
+            catalogStore.save(best)  // photos are not pre-downloaded: each loads once when shown, then stays on the phone
+        }
+        val confirmed = r.ok || feed is com.gmmdistributors.app.catalog.CatalogStore.FeedResult.Newer ||
+            feed is com.gmmdistributors.app.catalog.CatalogStore.FeedResult.UpToDate
+        if (confirmed) withContext(Dispatchers.IO) { catalogStore.markChecked() }
+        // "offline" = the order server cannot be reached (orders will wait on the phone), even if the feed answered.
+        Loaded(best?.payload, offline = r.offline)
     }
 
     /** Live price / stock / delivery check right before an order is sent. */

@@ -173,6 +173,15 @@ fun NotificationSettingsCard(app: AppController) {
             }
             androidx.compose.material3.Switch(checked = app.promoPush, onCheckedChange = { app.changePromoPush(it) })
         }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (bn) "প্রতিদিনের জৈব কথা" else "Daily organic tip", style = MaterialTheme.typography.titleMedium)
+                Text(if (bn) "সকাল ১০টা ও সন্ধ্যা ৭টায় জৈব চাষ ও খাবারের একটি নতুন তথ্য" else "A new organic farming or food fact at 10 AM and 7 PM",
+                    style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
+            androidx.compose.material3.Switch(checked = app.dailyTips, onCheckedChange = { app.changeDailyTips(it) })
+        }
         Text(if (bn) "অর্ডারের খবর (নিশ্চিত, পাঠানো, পৌঁছানো) সবসময় আসবে।" else "Order updates (confirmed, sent, delivered) always arrive.",
             style = MaterialTheme.typography.bodySmall, color = Muted)
     }

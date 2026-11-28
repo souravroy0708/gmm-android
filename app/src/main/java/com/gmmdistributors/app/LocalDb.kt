@@ -286,6 +286,24 @@ class LocalDb private constructor(context: Context) :
         )
     }
 
+    /** Writes several cache rows in one transaction (catalogue + its metadata must never disagree). */
+    @Synchronized
+    fun putCacheAll(rows: Map<String, String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            rows.forEach { (k, v) ->
+                db.insertWithOnConflict("cache", null,
+                    ContentValues().apply { put("key", k); put("body", v); put("fetched_at", now) },
+                    SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     @Synchronized
     fun cacheTime(key: String): Long? =
         readableDatabase.rawQuery("SELECT fetched_at FROM cache WHERE key = ?", arrayOf(key)).use { c ->
@@ -316,7 +334,8 @@ class LocalDb private constructor(context: Context) :
         writableDatabase.delete("orders", null, null)
         writableDatabase.delete("addresses", null, null)
         writableDatabase.delete("outbox", null, null)
-        writableDatabase.delete("cache", "key NOT IN (?, ?, ?, ?, ?)", arrayOf("catalog", "catalog_checked", "guest_address", "wishlist", "recent"))
+        writableDatabase.delete("cache", "key NOT IN (?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("catalog", "catalog_meta", "catalog_checked",
+            "catalog_feed_rejected_seq", "catalog_feed_rejected_why", "guest_address", "wishlist", "recent"))
     }
 
     @Synchronized

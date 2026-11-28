@@ -102,11 +102,19 @@ fun HomeSkeleton() {
 }
 
 /**
- * Full-screen "order placed" moment. A first-time buyer needs certainty that the order really went
- * through, the order number, and exactly ONE next step (pay, or wait for delivery if COD).
+ * Full-screen "order placed" moment: certainty that the order went through, the order number, and the two next
+ * steps in order: 1) send it to the Director on WhatsApp (he approves and gives the delivery date), 2) pay or wait.
  */
 @Composable
-fun OrderSuccessScreen(order: Order, lang: String, onPrimary: () -> Unit, onWhatsApp: (() -> Unit)?, onContinue: () -> Unit) {
+fun OrderSuccessScreen(
+    order: Order,
+    lang: String,
+    onPrimary: () -> Unit,
+    onWhatsApp: (() -> Unit)?,
+    onContinue: () -> Unit,
+    onCall: (() -> Unit)? = null,
+    whatsappSent: Boolean = false,
+) {
     val bn = lang == "bn"
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(order.orderNo) { shown = true }
@@ -134,27 +142,28 @@ fun OrderSuccessScreen(order: Order, lang: String, onPrimary: () -> Unit, onWhat
                 style = MaterialTheme.typography.bodyLarge, color = MutedOnDark.copy(alpha = fade),
             )
             Spacer(Modifier.height(10.dp))
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.1f * fade)).padding(16.dp)) {
-                Text(
-                    if (cod) (if (bn) "আমরা অর্ডার নিশ্চিত করে পাঠিয়ে দেব। পণ্য হাতে পেয়ে নগদ দেবেন।"
-                    else "We will confirm and send your order. Pay in cash when it arrives.")
-                    else (if (bn) "শেষ ধাপ: ${formatRupees(order.total)} পেমেন্ট করে UTR নম্বর দিন। পেমেন্ট যাচাই হলেই আমরা পাঠিয়ে দেব।"
-                    else "Last step: pay ${formatRupees(order.total)} and enter the UTR number. We dispatch as soon as it is verified."),
-                    style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = fade), textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(18.dp))
+        // Step 1 for everyone: the Director approves the order and gives the delivery date on WhatsApp.
+        DirectorStepCard(lang = lang, sent = whatsappSent, onWhatsApp = onWhatsApp, onCall = onCall, onDark = true,
+            step = if (bn) "ধাপ ১:" else "Step 1:")
+        Spacer(Modifier.height(14.dp))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.1f)).padding(16.dp)) {
+            Text(
+                if (cod) (if (bn) "ধাপ ২: ডিরেক্টর নিশ্চিত করলে আমরা পাঠিয়ে দেব। পণ্য হাতে পেয়ে নগদ দেবেন।"
+                else "Step 2: once the Director confirms, we send your order. Pay in cash when it arrives.")
+                else (if (bn) "ধাপ ২: ${formatRupees(order.total)} পেমেন্ট করে UTR নম্বর দিন। পেমেন্ট যাচাই হলেই আমরা পাঠিয়ে দেব।"
+                else "Step 2: pay ${formatRupees(order.total)} and enter the UTR number. We dispatch as soon as it is verified."),
+                style = MaterialTheme.typography.bodyLarge, color = Color.White, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
         BigButton(
             text = if (cod) (if (bn) "অর্ডার দেখুন" else "View order") else (if (bn) "এখনই পেমেন্ট করুন" else "Pay now"),
             gold = true, onClick = onPrimary,
         )
         Spacer(Modifier.height(10.dp))
-        if (onWhatsApp != null) {
-            GhostButton(text = if (bn) "💬 হোয়াটসঅ্যাপে জানান" else "💬 Tell us on WhatsApp", onDark = true, onClick = onWhatsApp)
-            Spacer(Modifier.height(10.dp))
-        }
         GhostButton(text = if (bn) "আরও কেনাকাটা করুন" else "Continue shopping", onDark = true, onClick = onContinue)
         Spacer(Modifier.height(40.dp))
     }
@@ -162,7 +171,15 @@ fun OrderSuccessScreen(order: Order, lang: String, onPrimary: () -> Unit, onWhat
 
 /** Order saved on the phone while offline: reassure, explain what happens next, offer SMS (no data needed). */
 @Composable
-fun QueuedOrderScreen(order: com.gmmdistributors.app.api.PendingOrder, lang: String, canSms: Boolean, onSms: () -> Unit, onDone: () -> Unit) {
+fun QueuedOrderScreen(
+    order: com.gmmdistributors.app.api.PendingOrder,
+    lang: String,
+    canSms: Boolean,
+    onSms: () -> Unit,
+    onDone: () -> Unit,
+    onWhatsApp: (() -> Unit)? = null,
+    onCall: (() -> Unit)? = null,
+) {
     val bn = lang == "bn"
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(order.key) { shown = true }
@@ -190,7 +207,10 @@ fun QueuedOrderScreen(order: com.gmmdistributors.app.api.PendingOrder, lang: Str
                 style = MaterialTheme.typography.bodyLarge, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
             )
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(18.dp))
+        // WhatsApp keeps the message and sends it as soon as the phone has data, so the Director hears about it too.
+        DirectorStepCard(lang = lang, sent = false, onWhatsApp = onWhatsApp, onCall = onCall, onDark = true)
+        Spacer(Modifier.height(14.dp))
         if (canSms) {
             BigButton(text = if (bn) "✉️ এখনই SMS-এ পাঠান (নেট লাগবে না)" else "✉️ Send now by SMS (no data needed)", gold = true, onClick = onSms)
             Spacer(Modifier.height(10.dp))

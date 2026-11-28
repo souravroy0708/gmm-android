@@ -315,7 +315,12 @@ fun AvatarCircle(text: String, size: Dp = 44.dp) {
     }
 }
 
-/** Small in-memory cache for product photos uploaded in the admin (no extra image library needed). */
+/**
+ * Product photos without an image library. Sources:
+ *  - `asset://catalog/images/x.webp`  photo shipped inside the APK with the catalog pack (no network ever)
+ *  - `https://…`                      photo from the server or the catalog feed, kept on disk after the first load
+ * Memory -> disk -> network, only when the photo is on screen: a photo seen once works offline, nothing downloads in the background.
+ */
 object RemoteImages {
     private val cache = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap): Int = value.width * value.height * 4
@@ -323,26 +328,46 @@ object RemoteImages {
 
     fun cached(url: String): androidx.compose.ui.graphics.ImageBitmap? = cache.get(url)
 
-    /** Memory -> disk (survives restarts, works offline) -> network. */
-    suspend fun load(url: String, dir: java.io.File, maxPx: Int = 900): androidx.compose.ui.graphics.ImageBitmap? =
+    private fun diskFile(url: String, dir: java.io.File): java.io.File {
+        val name = java.security.MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+        return java.io.File(java.io.File(dir, "img").apply { mkdirs() }, name)
+    }
+
+    private fun download(url: String, file: java.io.File): ByteArray? {
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 20_000
+        val got = try {
+            if (conn.responseCode !in 200..299) return null
+            val type = conn.contentType.orEmpty()
+            if (type.isNotBlank() && !type.startsWith("image/") && !type.startsWith("application/octet-stream")) return null  // portal/HTML page
+            conn.inputStream.use { it.readBytes() }
+        } finally {
+            conn.disconnect()
+        }
+        // Write to a temp file and rename, so a half-downloaded photo is never kept as "cached".
+        runCatching {
+            val tmp = java.io.File(file.parentFile, file.name + ".part")
+            tmp.writeBytes(got)
+            if (!tmp.renameTo(file)) tmp.delete()
+        }
+        return got
+    }
+
+    private fun bytesFor(url: String, ctxDir: java.io.File, assets: android.content.res.AssetManager?): ByteArray? = when {
+        url.startsWith("asset://") -> assets?.open(url.removePrefix("asset://"))?.use { it.readBytes() }
+        else -> diskFile(url, ctxDir).let { f -> if (f.exists() && f.length() > 0) f.readBytes() else download(url, f) }
+    }
+
+    suspend fun load(
+        url: String,
+        dir: java.io.File,
+        assets: android.content.res.AssetManager? = null,
+        maxPx: Int = 900,
+    ): androidx.compose.ui.graphics.ImageBitmap? =
         cached(url) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                val name = java.security.MessageDigest.getInstance("SHA-1").digest(url.toByteArray())
-                    .joinToString("") { "%02x".format(it) }
-                val file = java.io.File(java.io.File(dir, "img").apply { mkdirs() }, name)
-                val bytes = if (file.exists() && file.length() > 0) file.readBytes() else {
-                    val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                    conn.connectTimeout = 10_000
-                    conn.readTimeout = 20_000
-                    val got = try {
-                        if (conn.responseCode !in 200..299) return@withContext null
-                        conn.inputStream.use { it.readBytes() }
-                    } finally {
-                        conn.disconnect()
-                    }
-                    runCatching { file.writeBytes(got) }
-                    got
-                }
+                val bytes = bytesFor(url, dir, assets) ?: return@withContext null
                 val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 var sample = 1
@@ -365,9 +390,9 @@ fun ProductImage(
     contentScale: ContentScale = ContentScale.Fit,
 ) {
     val url = product.imageUrl
-    val imgDir = LocalContext.current.filesDir
+    val ctx = LocalContext.current
     val bitmap by androidx.compose.runtime.produceState(initialValue = if (url.isBlank()) null else RemoteImages.cached(url), url) {
-        if (url.isNotBlank() && value == null) value = RemoteImages.load(url, imgDir)
+        if (url.isNotBlank() && value == null) value = RemoteImages.load(url, ctx.filesDir, ctx.assets)
     }
     val bmp = bitmap
     if (bmp != null) {

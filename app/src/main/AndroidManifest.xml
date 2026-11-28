@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Order updates ("dispatched", "delivered"); asked only after the first order -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Daily organic tip (10 AM / 7 PM IST): re-arm the on-phone alarm after a restart -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Direct intent queries for WhatsApp & WhatsApp Business order messages, phone calls, and web links -->
     <queries>
@@ -73,6 +75,23 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!-- Daily organic tip: alarm + "Turn off" button (private) -->
+        <receiver
+            android:name=".DailyTipReceiver"
+            android:exported="false" />
+
+        <!-- Daily organic tip: re-arm after reboot, app update, clock or time-zone change -->
+        <receiver
+            android:name=".DailyTipRescheduler"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Share invoice PDFs to WhatsApp / other apps -->
         <provider

@@ -82,6 +82,7 @@ object Push {
                 NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Discounts, season reminders and farming tips from GMM" })
         }
         StatusWorker.ensureChannel(context)
+        DailyTips.ensureChannel(context)
     }
 
     fun show(context: Context, channel: String, title: String, body: String, id: Int,

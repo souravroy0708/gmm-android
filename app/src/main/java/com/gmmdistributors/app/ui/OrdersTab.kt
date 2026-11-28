@@ -92,8 +92,14 @@ fun OrdersTab(app: AppController, actions: PhoneActions) {
                 modifier = Modifier.size(26.dp).clickable { app.refresh() })
         }
 
+        // How ordering works at GMM: everything goes through the Director on WhatsApp.
+        DirectorReminder(lang, onWhatsApp = if (app.ownerWhatsapp.isNotBlank()) ({
+            actions.onSendEnquiryWhatsApp(if (bn) "নমস্কার চিকুর বাবু 🙏 আমি GMM অ্যাপ থেকে আমার অর্ডার নিয়ে কথা বলতে চাই।"
+                else "Namaste Chikur Ji 🙏 I would like to talk about my order from the GMM app.")
+        }) else null)
+
         // Orders saved on the phone (no internet when ordering, or the send failed)
-        app.pendingOrders.forEach { p -> PendingOrderCard(p, app) }
+        app.pendingOrders.forEach { p -> PendingOrderCard(p, app, actions) }
         if (!app.signedIn && orders.isNotEmpty()) {
             Text(
                 if (bn) "এই অর্ডারগুলো এই ফোনে আছে। অন্য ফোনেও দেখতে অ্যাকাউন্ট খুলুন।" else "These orders are on this phone. Create an account to see them on any phone.",
@@ -132,12 +138,25 @@ fun OrdersTab(app: AppController, actions: PhoneActions) {
                     PaymentChip(order, lang)
                     Text("${t("Grand Total")}: ${formatRupees(order.total)}", style = MaterialTheme.typography.titleMedium, color = AccentGreen)
                 }
-                if (order.canPay) {
-                    SmallPill(
-                        text = if (bn) "💳 পেমেন্ট করুন ও UTR দিন →" else "💳 Pay & send UTR →",
-                        gold = true,
-                        onClick = { app.openOrderNo = order.orderNo },
-                    )
+                val active = order.status != "DELIVERED" && order.status != "CANCELLED"
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (active && app.ownerWhatsapp.isNotBlank()) {
+                        if (order.whatsappSent) {
+                            Text(if (bn) "✓ ডিরেক্টরকে জানানো হয়েছে" else "✓ Sent to Director",
+                                style = MaterialTheme.typography.bodySmall, color = AccentGreen,
+                                modifier = Modifier.clickable { actions.onSendOrderWhatsApp(order) })
+                        } else {
+                            SmallPill(text = if (bn) "💬 ডিরেক্টরকে জানান" else "💬 Tell the Director", whatsapp = true,
+                                onClick = { actions.onSendOrderWhatsApp(order) })
+                        }
+                    }
+                    if (order.canPay) {
+                        SmallPill(
+                            text = if (bn) "💳 পেমেন্ট ও UTR →" else "💳 Pay & UTR →",
+                            gold = true,
+                            onClick = { app.openOrderNo = order.orderNo },
+                        )
+                    }
                 }
             }
         }
@@ -233,6 +252,16 @@ fun OrderDetailScreen(
             order.timeline.forEach { e ->
                 Text("• ${Order.statusLabelFor(e.status, lang)} — ${e.at}", style = MaterialTheme.typography.bodySmall, color = Muted)
             }
+        }
+
+        // The Director approves every order and gives the delivery date on WhatsApp.
+        if (order.status != "DELIVERED" && order.status != "CANCELLED") {
+            DirectorStepCard(
+                lang = lang,
+                sent = order.whatsappSent,
+                onWhatsApp = if (app.ownerWhatsapp.isNotBlank()) ({ actions.onSendOrderWhatsApp(order) }) else null,
+                onCall = { actions.onCallSupport(cfg.supportPhone) },
+            )
         }
 
         if (order.priceChanged && order.clientTotal != null) {
@@ -371,8 +400,9 @@ fun OrderDetailScreen(
             Text(if (bn) "অর্ডার নিশ্চিত হলে GST ইনভয়েস এখানে পাবেন।" else "Your GST invoice appears here once we confirm the order.",
                 style = MaterialTheme.typography.bodySmall, color = Muted)
         }
-        if (order.status != "CANCELLED" && app.ownerWhatsapp.isNotBlank()) {
-            GhostButton(text = if (bn) "💬 হোয়াটসঅ্যাপে আমাদের জানান" else "💬 Message us on WhatsApp", onClick = { actions.onSendOrderWhatsApp(order) })
+        if ((order.status == "DELIVERED" || order.status == "CANCELLED") && app.ownerWhatsapp.isNotBlank()) {
+            GhostButton(text = if (bn) "💬 এই অর্ডার নিয়ে ডিরেক্টরকে জানান" else "💬 Message the Director about this order",
+                onClick = { actions.onSendOrderWhatsApp(order) })
         }
         if (order.canCancel) {
             GhostButton(text = t("Cancel Order"), danger = true, onClick = { confirmCancel = true })
@@ -494,7 +524,7 @@ fun InvoiceScreen(app: AppController, actions: PhoneActions, onBack: () -> Unit)
 
 
 @Composable
-private fun PendingOrderCard(p: com.gmmdistributors.app.api.PendingOrder, app: AppController) {
+private fun PendingOrderCard(p: com.gmmdistributors.app.api.PendingOrder, app: AppController, actions: PhoneActions) {
     val bn = app.language == "bn"
     val failed = p.status == "failed"
     var confirmDelete by remember { mutableStateOf(false) }
@@ -523,6 +553,9 @@ private fun PendingOrderCard(p: com.gmmdistributors.app.api.PendingOrder, app: A
                 SmallPill(if (bn) "কার্টে নিয়ে ঠিক করুন" else "Fix in cart", gold = true) { app.editPending(p) }
             } else {
                 SmallPill(if (bn) "এখনই পাঠান" else "Send now", gold = true) { app.retryPending() }
+            }
+            if (app.ownerWhatsapp.isNotBlank()) {
+                SmallPill("💬 WhatsApp", whatsapp = true) { actions.onSendPendingWhatsApp(p) }
             }
             SmallPill(if (bn) "মুছুন" else "Delete") { confirmDelete = true }
         }

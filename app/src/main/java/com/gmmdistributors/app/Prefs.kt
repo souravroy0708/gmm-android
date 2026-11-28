@@ -69,6 +69,26 @@ class Prefs(context: Context) {
         get() = p.getBoolean("promo_push", true)
         set(v) = p.edit().putBoolean("promo_push", v).apply()
 
+    /** Daily organic tip notification at ~10 AM and ~7 PM IST (on the phone, no server). On by default. */
+    var dailyTips: Boolean
+        get() = p.getBoolean("daily_tips", true)
+        set(v) = p.edit().putBoolean("daily_tips", v).apply()
+
+    /** Tip ids already shown in this cycle ("3,17,…"); no tip repeats until every tip was shown once. */
+    var tipsShown: String
+        get() = p.getString("tips_shown", "") ?: ""
+        set(v) = p.edit().putString("tips_shown", v).apply()
+
+    /** Random starting point in the tip list, chosen once per phone (-1 = not chosen yet). */
+    var tipsOffset: Int
+        get() = p.getInt("tips_offset", -1)
+        set(v) = p.edit().putInt("tips_offset", v).apply()
+
+    /** Last slot a tip was shown for ("2026-11-28#0"), so a slot never gets two tips. */
+    var tipLastSlot: String
+        get() = p.getString("tip_last_slot", "") ?: ""
+        set(v) = p.edit().putString("tip_last_slot", v).apply()
+
     /** First launch: show the big বাংলা / English picker once. */
     var onboarded: Boolean
         get() = p.getBoolean("onboarded", false)

@@ -116,6 +116,9 @@ class AppController(private val ctx: Context, private val scope: CoroutineScope)
     var queuedOrder by mutableStateOf<PendingOrder?>(null)   // just saved offline -> "will send when online" screen
     var quoteReview by mutableStateOf<Quote?>(null)          // prices changed since the phone's copy -> ask once
     var pricesCheckedAt by mutableStateOf<Long?>(null)
+
+    /** Developer screen: which source the products came from ("feed · seq 1795…"). */
+    var catalogSource by mutableStateOf("")
     private var pendingCheckout: (() -> Unit)? = null
 
     // Profile sub-screens ("vision", "leadership", "contact", "visiting_card", "account")
@@ -147,7 +150,7 @@ class AppController(private val ctx: Context, private val scope: CoroutineScope)
             guestAddress = repo.guestAddress()
             pendingOrders = repo.pendingOrders()
             pendingReports = repo.pendingFeedbackCount()
-            if (pendingOrders.any { it.status == "waiting" } || pendingReports > 0) SyncWorker.schedule(ctx)
+            if (pendingOrders.any { it.status == "waiting" }) SyncWorker.schedule(ctx)  // only while an order waits
             if (repo.signedIn) {
                 addresses = repo.cachedAddresses()
                 orders = repo.cachedOrders()
@@ -203,7 +206,9 @@ class AppController(private val ctx: Context, private val scope: CoroutineScope)
         val cat = repo.loadCatalog()
         cat.value?.let { applyCatalog(it) }
         offline = cat.offline
-        if (!cat.offline) pricesCheckedAt = repo.catalogCheckedAt()
+        pricesCheckedAt = repo.catalogCheckedAt()  // server OR static catalog feed confirmed the prices
+        catalogSource = repo.catalogSource()
+        dailyTips = prefs.dailyTips  // may have been turned off from the notification itself
         if (cat.value == null) catalogLoaded = true  // stop the spinner; screen shows the offline message
         if (!cat.offline) { syncPendingNow(); syncReportsNow() }
         if (repo.signedIn && !cat.offline) {
@@ -385,6 +390,14 @@ class AppController(private val ctx: Context, private val scope: CoroutineScope)
     }
 
     var promoPush by mutableStateOf(prefs.promoPush)
+
+    /** Daily organic tip at ~10 AM and ~7 PM IST (local alarm, works offline). */
+    var dailyTips by mutableStateOf(prefs.dailyTips)
+
+    fun changeDailyTips(on: Boolean) {
+        DailyTips.setEnabled(ctx, on)
+        dailyTips = on
+    }
 
     fun changePromoPush(on: Boolean) {
         prefs.promoPush = on
@@ -654,7 +667,9 @@ class AppController(private val ctx: Context, private val scope: CoroutineScope)
 
     private suspend fun queue(address: Address, paymentMethod: String, note: String, lines: List<CartLine>, total: Double) {
         val p = PendingOrder(
-            key = "off-" + UUID.randomUUID().toString(),
+            // Same idempotency key as the online attempt: if the server saved the order but the reply was lost
+            // (proxy 502 / timeout after commit), the retry returns that order instead of making a second one.
+            key = checkoutKey,
             createdAt = System.currentTimeMillis(),
             paymentMethod = paymentMethod,
             address = address.copy(id = 0L),
@@ -697,7 +712,7 @@ class AppController(private val ctx: Context, private val scope: CoroutineScope)
         val (sent, waiting) = repo.flushFeedback(language)
         pendingReports = waiting
         if (sent > 0) message = say("Your problem report has reached GMM ✓", "আপনার সমস্যার রিপোর্ট GMM-এর কাছে পৌঁছেছে ✓")
-        if (waiting > 0) SyncWorker.schedule(ctx)
+        // Reports are not urgent: waiting ones go the next time the app is open with internet (no background job).
     }
 
     /** Called by MainActivity after it captured the current screen (path may be null if capture failed). */
@@ -728,7 +743,7 @@ class AppController(private val ctx: Context, private val scope: CoroutineScope)
         reportOpen = false
         pendingReports = repo.pendingFeedbackCount()
         message = say("Thank you! Your report is saved and will reach GMM.", "ধন্যবাদ! আপনার রিপোর্ট সেভ হয়েছে, GMM-এর কাছে পৌঁছে যাবে।")
-        if (isOnline()) syncReportsNow() else SyncWorker.schedule(ctx)
+        if (isOnline()) syncReportsNow()  // else: sent on the next app open / network return while open
     }
 
     fun retryPending() = launch { syncPendingNow(includeFailed = true) }
@@ -757,6 +772,32 @@ class AppController(private val ctx: Context, private val scope: CoroutineScope)
     }
 
     /** Short order text for SMS (works without mobile data). */
+    /**
+     * WhatsApp message for an order still saved on the phone (no internet / server down when ordering).
+     * WhatsApp itself keeps the message and sends it when the phone gets data, so the Director still hears about it.
+     */
+    fun buildWhatsAppPendingMessage(p: PendingOrder): String = buildString {
+        if (language == "bn") {
+            appendLine("নমস্কার চিকুর বাবু 🙏")
+            appendLine("আমি GMM অ্যাপে একটি অর্ডার করেছি (নেট না থাকায় এখনও অ্যাপ থেকে যায়নি, নিজে থেকেই যাবে)। দয়া করে অর্ডারটি নিশ্চিত করুন আর কবে ডেলিভারি হবে জানাবেন।")
+        } else {
+            appendLine("Namaste Chikur Ji 🙏")
+            appendLine("I have placed an order on the GMM app (saved on my phone, it will reach the app server when I am online). Please approve it and tell me the delivery date.")
+        }
+        appendLine()
+        appendLine("🌿 *ORDER (saved on phone) — ref ${p.key.takeLast(6).uppercase()}*")
+        p.lines.forEachIndexed { i, l ->
+            appendLine("${i + 1}. *${l.productName}* (${l.label}) × ${l.quantity} = ${formatRupees(l.price * l.quantity)}")
+        }
+        appendLine("• *Approx total:* ${formatRupees(p.expectedTotal)}")
+        appendLine("• *Payment:* ${if (p.paymentMethod == "COD") "Cash on delivery" else p.paymentMethod}")
+        appendLine()
+        appendLine("👤 ${p.address.fullName} · ${p.address.phone}")
+        appendLine("📍 ${p.address.line1}, ${p.address.villageTown}, ${p.address.district} ${p.address.pincode}")
+        if (p.note.isNotBlank()) appendLine("📝 ${p.note}")
+        append("Sent via *GMM Organic Android App*")
+    }
+
     fun buildSmsOrder(p: PendingOrder): String = buildString {
         append("GMM order: ")
         append(p.lines.joinToString(", ") { "${it.quantity}x ${it.productName} ${it.label}" })
@@ -834,6 +875,15 @@ class AppController(private val ctx: Context, private val scope: CoroutineScope)
      */
     fun buildWhatsAppOrderMessage(order: Order, includeUtr: Boolean = true): String {
         val sb = StringBuilder()
+        // The ask first, in the customer's language: the Director sees it in the WhatsApp notification preview.
+        if (language == "bn") {
+            sb.appendLine("নমস্কার চিকুর বাবু 🙏")
+            sb.appendLine("আমি GMM অ্যাপে অর্ডার *${order.orderNo}* করেছি। দয়া করে অর্ডারটি দেখে নিশ্চিত করুন, আর কবে ডেলিভারি হবে জানাবেন।")
+        } else {
+            sb.appendLine("Namaste Chikur Ji 🙏")
+            sb.appendLine("I have placed order *${order.orderNo}* on the GMM app. Please review and approve it, and tell me the delivery date.")
+        }
+        sb.appendLine()
         sb.appendLine("🌿 *NEW ORGANIC ORDER — GMM DISTRIBUTORS*")
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━")
         sb.appendLine("📦 *Order No:* ${order.orderNo}")

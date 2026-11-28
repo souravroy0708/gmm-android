@@ -78,6 +78,8 @@ data class PhoneActions(
     val onReportProblem: (String, String) -> Unit = { _, _ -> },
     val onPickReportPhoto: () -> Unit = {},
     val onUpdateApp: () -> Unit = {},
+    /** Order saved on the phone (offline): send it to the Director on WhatsApp (WhatsApp sends it once online). */
+    val onSendPendingWhatsApp: (com.gmmdistributors.app.api.PendingOrder) -> Unit = {},
     val onShareText: (String) -> Unit = {},
     val onAskNotifications: () -> Unit = {},
     val onRequestReview: () -> Unit = {},
@@ -218,6 +220,8 @@ fun MainShell(app: AppController, actions: PhoneActions) {
                     canSms = app.siteConfig.supportPhone.isNotBlank(),
                     onSms = { actions.onSendSms(app.siteConfig.supportPhone, app.buildSmsOrder(queued)) },
                     onDone = { app.queuedOrder = null; app.tab = Tab.Orders },
+                    onWhatsApp = if (app.ownerWhatsapp.isNotBlank()) ({ actions.onSendPendingWhatsApp(queued) }) else null,
+                    onCall = { actions.onCallSupport(app.siteConfig.supportPhone) },
                 )
             }
         } else if (placed != null) {
@@ -229,6 +233,8 @@ fun MainShell(app: AppController, actions: PhoneActions) {
                     onPrimary = { app.newlyPlacedOrder = null; app.tab = Tab.Orders; app.openOrderNo = placed.orderNo },
                     onWhatsApp = if (app.ownerWhatsapp.isNotBlank()) ({ actions.onSendOrderWhatsApp(placed) }) else null,
                     onContinue = { app.newlyPlacedOrder = null; app.openOrderNo = null; app.tab = Tab.Shop },
+                    onCall = { actions.onCallSupport(app.siteConfig.supportPhone) },
+                    whatsappSent = app.orders.firstOrNull { it.orderNo == placed.orderNo }?.whatsappSent == true,
                 )
             }
         } else if (app.authOpen) {

@@ -4,7 +4,7 @@
 
 Kotlin + Jetpack Compose app for **GMM Distributors Private Limited** (Arambagh, Hooghly, West Bengal).
 Same architecture as `bas1minute-android` (single Activity, `AppController` state holder, `Repo` + SQLite cache,
-HMAC-signed API calls). Everything the customer buys comes **live from the GMM Django backend** (`gmm`):
+HMAC-signed API calls). Everything the customer buys comes **from the GMM Django backend** (`gmm`), with a backend-free static catalogue as fallback:
 products, prices, stock, delivery PIN codes, addresses, orders, payments and GST invoices.
 
 ## What the customer can do
@@ -30,21 +30,98 @@ products, prices, stock, delivery PIN codes, addresses, orders, payments and GST
 Payment options only appear once the owner fills UPI / bank details in the admin (*Business settings*).
 No payment details are hard-coded in the app.
 
-## Offline-first (built for slow / no internet)
+## Offline-first, and the shop keeps working when the backend is down
+
+**Catalogue sources** (the one with the highest catalogue `seq` wins; see `catalog/CatalogStore.kt`):
+
+| # | Source | When it matters |
+| --- | --- | --- |
+| 1 | Django API `catalog/` | normal day: live prices, stock, payment details, PIN codes, banners |
+| 2 | **Static catalog pack** (CSV feed on GitHub Pages / nginx `media/catalog-pack/`) | **Django is down**: prices and photos still update |
+| 3 | SQLite snapshot on the phone | no internet |
+| 4 | Pack bundled in the APK (`assets/catalog/`) | first launch offline, or an app update with newer prices |
+
+A pack (`manifest.json` + `categories.csv` + `products.csv` + `crop_doses.csv` + `images/`) is accepted whole or not
+at all: checksums and every row are validated on the phone (`catalog/CatalogPack.kt`), a bad sheet is refused and the
+phone keeps its last good catalogue. The server still re-checks price and stock at checkout (`quote/`).
 
 | Situation | What the app does |
 | --- | --- |
-| First launch, no internet | Shows the full catalogue from `assets/catalog_seed.json` (bundled) |
-| Later launches | Uses the SQLite snapshot of the last download; photos cached on the phone |
-| Back online | Sends the snapshot version; downloads only if prices/stock/products changed |
-| Order without sign-in | Name, mobile and address typed once (kept on the phone); a guest account is created silently |
+| App opened / network back while open | One small call to the API (~60 bytes when nothing changed, gzip otherwise). The static feed is asked **only if the server does not answer** |
 | Order online | Live price/stock check (`quote/`); if changed, cart is updated and the customer confirms once |
-| Order offline | Saved as "waiting for internet"; sent automatically by `SyncWorker` (WorkManager) when any network appears, even with the app closed; "Send by SMS" fallback |
-| Send fails (e.g. sold out) | Order shows "could not be sent" with the reason: *Fix in cart* or *Delete* |
-| Signs in later | Orders and address from this phone move into the account |
+| No internet **or GMM server down** (5xx, timeout, proxy/captive-portal page) | Order saved as "waiting"; sent automatically by `SyncWorker` with back-off; same idempotency key, so a lost reply never makes a second order |
+| Send fails for a business reason (e.g. sold out) | Order shows "could not be sent" with the reason: *Fix in cart* or *Delete* |
+| Photos | Loaded only when shown on screen, then kept on the phone. Nothing downloads in the background |
 
-**Release step:** refresh the bundled catalogue from the live server before building:
-`python manage.py export_app_catalog <path>/gmm-android/app/src/main/assets/catalog_seed.json`
+**Feeds** are set at build time: `-PGMM_CATALOG_FEEDS=https://<you>.github.io/gmm-catalog/,https://shop.gmmdistributors.xyz/media/catalog-pack/`
+(or the GitHub Actions variable `GMM_CATALOG_FEEDS`). Default: the Django server's media copy.
+
+**Editing the catalogue as CSV** (Excel / Google Sheets, save as *CSV UTF-8*):
+```bash
+python3 scripts/catalog_pack.py from-json app/src/main/assets/catalog_seed.json catalog-src/   # or from the live API
+#   edit catalog-src/*.csv  (variant_id / product_id = ids on the server; SKU must stay unique)
+python3 scripts/catalog_pack.py build catalog-src/ app/src/main/assets/catalog/   # bundled in the next APK
+python3 scripts/catalog_pack.py diff  <old pack> <new pack>                         # review price/stock changes
+```
+Then load the same CSVs into Django (`python manage.py import_catalog_pack catalog-src/`), so orders and the app agree.
+When prices are edited in the Django admin instead, the server republishes `media/catalog-pack/` by itself.
+
+**Release step:** refresh the bundled copies from the live server before building:
+```bash
+python manage.py export_app_catalog <path>/gmm-android/app/src/main/assets/catalog_seed.json
+python manage.py export_catalog_pack <path>/gmm-android/app/src/main/assets/catalog/ --no-images
+```
+CI refuses to build if `assets/catalog/` is invalid (`scripts/catalog_pack.py check`).
+
+## After ordering: talk to the Director on WhatsApp
+
+GMM is small: Director Chikur Kumar Ray approves every order himself. The app makes WhatsApp the clear next step
+(`ui/Director.kt`):
+
+- **Order placed screen:** *Step 1: Tell the Director* (big green WhatsApp button + Call), then *Step 2: pay / wait*.
+- **Order saved offline:** the same card; WhatsApp keeps the message and sends it when the phone gets data.
+- **Order details:** the Director card stays on top until the order is delivered or cancelled ("✓ Sent on WhatsApp,
+  send again or call" once sent from this phone).
+- **My Orders:** a reminder bar at the top, and a *Tell the Director* button on every active order.
+- **Checkout:** a reminder above *Place order* that the Director confirms every order on WhatsApp.
+
+The WhatsApp message opens in the customer's language with the ask first, so the Director's notification preview
+reads: "I have placed order GMM-… Please review and approve it, and tell me the delivery date", followed by
+items, address, total and payment. The number comes from Admin → Business settings → WhatsApp number.
+
+## Daily organic tip (10 AM and 7 PM IST), fully on the phone
+
+Two notifications a day with one fact about organic farming, bio-pesticides, soil or organic food, ending with a
+"try our product" line and a **Shop now** button that opens the matching category or product. No server, no Firebase,
+no internet needed (`DailyTips.kt`).
+
+- **Content:** `app/src/main/assets/organic_tips.tsv`: 301 tips in English and Bengali (~150 days at 2 a day).
+  Every phone shows each tip once before any repeat, from a random starting point. Column 2 picks the Shop button
+  target (`A`, `S`, `H`, `F`, `P`, `O`, or one product: `NEEM`, `TRICHO`, `BEAU`, `VERMI`, `RICE`, `OIL`, `HONEY`, `GUR`).
+  Add tips at the end with the next id (never renumber), then run `python3 scripts/check_tips.py` (CI runs it too).
+- **Timing:** one non-wakeup alarm (`AlarmManager.RTC`). It never wakes a sleeping phone: the tip appears the next time
+  the phone is awake after 10:00 / 19:00 India time (whatever the phone's time zone). No exact-alarm permission,
+  nothing runs in between. A slot never shows twice; a tip more than 3 hours late is skipped (no tips at midnight);
+  a missed tip is just missed. Re-armed when it fires, after reboot, app update and clock / time-zone change.
+- **Turning it off:** Profile → Notifications → *Daily organic tip*, the **Turn off** button on the notification,
+  or Android settings → channel *Daily organic tip*. Needs the notification permission (asked after onboarding).
+- **Limits:** a phone that stays asleep from 10:00 to 13:00 skips the morning tip; some phone makers' battery
+  savers (Xiaomi, Vivo, Oppo…) may hold back alarms of rarely opened apps. Both are accepted: no battery cost.
+
+## Battery and data: what runs when the app is closed
+
+Almost nothing, on purpose (farmers' phones are old, data is slow and costly):
+
+| Runs when the app is closed | When | Cost |
+| --- | --- | --- |
+| `SyncWorker` (WorkManager, one-shot) | **only while an order is waiting on the phone**; Android starts it when a network appears | a few small requests, at most 5 tries (10, 20, 40, 80 min apart), then it stops and the app sends the order on next open |
+| Daily tip alarm (`DailyTips`) | ~10:00 and ~19:00 IST, non-wakeup | none: never wakes the phone, no network |
+| Firebase push (if `google-services.json` is set) | when the server sends an order update or campaign | Google Play services' shared connection, not this app |
+
+Removed: the 6-hourly `StatusWorker` polling (it is cancelled on phones that had it), background catalogue refresh,
+background photo downloads, background sending of problem reports (they go on the next app open with internet).
+While the app is open it listens for "network is back" to send waiting orders and refresh prices; that listener is
+removed when the app goes to the background.
 
 ## Brand, icon and polish
 

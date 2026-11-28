@@ -222,8 +222,8 @@ fun CartCheckoutTab(app: AppController, actions: PhoneActions) {
         // Prices on the phone are a saved copy; the final price is confirmed when the order is sent.
         Text(
             text = when {
-                app.offline -> if (bn) "📶 ইন্টারনেট নেই। অর্ডার ফোনে সেভ হবে, ইন্টারনেট এলে নিজে থেকেই চলে যাবে।"
-                    else "📶 No internet. Your order will be saved and sent automatically when you are online."
+                app.offline -> if (bn) "📶 GMM-এর সাথে এখন সংযোগ নেই। অর্ডার ফোনে সেভ হবে, সংযোগ এলে নিজে থেকেই চলে যাবে।"
+                    else "📶 Can't reach GMM right now. Your order will be saved and sent automatically as soon as we can."
                 else -> if (bn) "✓ দাম ও স্টক অর্ডার পাঠানোর সময় আবার মিলিয়ে নেওয়া হয়।" else "✓ Price and stock are re-checked when you place the order."
             },
             style = MaterialTheme.typography.bodySmall,
@@ -380,6 +380,9 @@ fun CartCheckoutTab(app: AppController, actions: PhoneActions) {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = WarnInk)
                 }
             }
+
+            // Set expectations before ordering: the Director confirms every order on WhatsApp.
+            DirectorReminder(lang = app.language, onWhatsApp = null)
 
             BigButton(
                 text = when {

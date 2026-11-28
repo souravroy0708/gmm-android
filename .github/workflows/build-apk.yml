@@ -96,8 +96,15 @@ jobs:
             echo "::warning::No GOOGLE_SERVICES_JSON_BASE64 secret: building without push notifications."
           fi
 
+      # The APK must never ship a broken catalogue: same rules as the phone (CatalogPack.kt).
+      - name: Check bundled catalog pack and daily tips
+        run: |
+          python3 scripts/catalog_pack.py check app/src/main/assets/catalog
+          python3 scripts/check_tips.py
+
       - name: Build signed release APK
         env:
+          GMM_CATALOG_FEEDS: ${{ vars.GMM_CATALOG_FEEDS }}
           GMM_KEYSTORE_PASSWORD: ${{ secrets.GMM_KEYSTORE_PASSWORD }}
           GMM_KEY_ALIAS: ${{ secrets.GMM_KEY_ALIAS }}
           GMM_KEY_PASSWORD: ${{ secrets.GMM_KEY_PASSWORD }}
@@ -114,6 +121,7 @@ jobs:
       - name: Build signed release bundle (.aab) for Google Play
         if: env.GMM_KEYSTORE_PATH != ''
         env:
+          GMM_CATALOG_FEEDS: ${{ vars.GMM_CATALOG_FEEDS }}
           GMM_KEYSTORE_PASSWORD: ${{ secrets.GMM_KEYSTORE_PASSWORD }}
           GMM_KEY_ALIAS: ${{ secrets.GMM_KEY_ALIAS }}
           GMM_KEY_PASSWORD: ${{ secrets.GMM_KEY_PASSWORD }}

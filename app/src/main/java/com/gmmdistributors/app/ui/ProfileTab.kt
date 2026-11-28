@@ -234,6 +234,10 @@ fun ProfileTab(app: AppController, actions: PhoneActions) {
                     hint = "e.g. http://192.168.1.5:8000 (run: python manage.py runserver 0.0.0.0:8000)",
                 )
                 BigButton(text = "Save & reload", onClick = { app.updateServerUrl(serverUrlInput) })
+                Text(
+                    "Catalogue: ${app.catalogSource.ifBlank { "…" }}\nFeeds: ${com.gmmdistributors.app.BuildConfig.CATALOG_FEEDS}",
+                    style = MaterialTheme.typography.bodySmall, color = Muted,
+                )
             }
         }
 
